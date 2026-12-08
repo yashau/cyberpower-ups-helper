@@ -1,0 +1,35 @@
+[tools]
+go = "1.27.4"
+"go:github.com/tc-hib/go-winres" = "0.3.3"
+
+[env]
+CGO_ENABLED = "0"
+
+[tasks.resources]
+description = "Embed the Windows manifest (common controls v6, DPI aware) and version info"
+sources = ["winres/winres.json", "winres/*.png"]
+outputs = ["rsrc_windows_amd64.syso"]
+run = "go-winres make --arch amd64"
+
+[tasks.render-icon]
+description = "Re-render winres/icon.png from winres/icon.svg (headless Edge)"
+run = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/render-icon.ps1"
+
+[tasks.build]
+description = "Build ups-helper.exe (no console window)"
+depends = ["resources"]
+run = "go build -trimpath -ldflags \"-s -w -H=windowsgui\" -o bin/ups-helper.exe ."
+
+[tasks.test-dialog]
+description = "Show the dialogs without waiting for a power outage (never actually shuts down)"
+depends = ["build"]
+run = "bin/ups-helper.exe -simulate"
+
+[tasks.install]
+description = "Build and register ups-helper to start at logon (Task Scheduler)"
+depends = ["build"]
+run = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1"
+
+[tasks.uninstall]
+description = "Stop ups-helper and remove its logon task"
+run = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall.ps1"

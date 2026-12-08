@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark light">
+<title>UPS Helper</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #111216;
+    --card: #191a1f;
+    --card-2: #202228;
+    --border: rgba(255, 255, 255, .07);
+    --grid: rgba(255, 255, 255, .06);
+    --text: #efefef;
+    --text-2: #9c9c9c;
+    --text-3: #6f7178;
+    --series-power: #338ced;   /* categorical slot 1 (dark) */
+    --series-volt: #9887ef;    /* slot 7 (dark) */
+    --series-batt: #00a888;    /* slot 3 (dark) */
+    --good: #0aac23;
+    --warning: #fbb315;
+    --critical: #dc3c3d;
+    --shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 10px 30px -18px rgba(0,0,0,.6);
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      color-scheme: light;
+      --bg: #f4f5f7;
+      --card: #ffffff;
+      --card-2: #f1f2f5;
+      --border: rgba(0, 0, 0, .07);
+      --grid: rgba(0, 0, 0, .06);
+      --text: #191919;
+      --text-2: #666666;
+      --text-3: #8d9098;
+      --series-power: #257de0;
+      --series-volt: #6a4ce2;
+      --series-batt: #00b894;
+      --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px -16px rgba(0,0,0,.18);
+    }
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); overflow: hidden; }
+  /* Fixed-height app layout: header, KPIs, range bar, then a main area that
+     takes all remaining height. Nothing scrolls at the page level. */
+  body {
+    font: 13.5px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    padding: 14px 18px 18px;
+    display: flex; flex-direction: column; gap: 12px;
+    min-width: 900px; min-height: 560px;
+  }
+  ::-webkit-scrollbar { width: 10px; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; border: 3px solid var(--card); }
+  h2 { font: 600 13px/1.3 "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+  .num { font-variant-numeric: tabular-nums; }
+  .faint { color: var(--text-3); }
+
+  /* ---------- header ---------- */
+  header { display: flex; align-items: center; gap: 12px; flex: none; }
+  .logo {
+    width: 36px; height: 36px; border-radius: 11px; flex: none;
+    background: linear-gradient(135deg, #ffb938, #f0700f);
+    display: grid; place-items: center; color: #fff;
+    box-shadow: 0 6px 16px -8px rgba(240, 112, 15, .7);
+  }
+  .title { flex: none; }
+  .title h1 { font: 600 16px/1.2 "Segoe UI Variable Display", "Segoe UI", sans-serif; }
+  .title p { font-size: 12px; color: var(--text-2); }
+  .banner {
+    flex: 1; min-width: 0; visibility: hidden;
+    display: flex; align-items: center; gap: 9px;
+    margin: 0 8px; padding: 7px 12px; border-radius: 10px;
+    background: color-mix(in srgb, var(--warning) 12%, var(--card));
+    border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
+    font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .banner.show { visibility: visible; }
+  .banner svg { color: var(--warning); flex: none; }
+  .banner span { overflow: hidden; text-overflow: ellipsis; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 7px; flex: none;
+    height: 30px; padding: 0 12px 0 10px; border-radius: 99px;
+    font-weight: 600; font-size: 13px;
+    border: 1px solid var(--border); background: var(--card);
+  }
+  .pill.good svg { color: var(--good); }
+  .pill.warning { border-color: color-mix(in srgb, var(--warning) 45%, transparent); }
+  .pill.warning svg { color: var(--warning); }
+  .pill.critical svg { color: var(--critical); }
+  .updated { font-size: 12px; color: var(--text-3); display: flex; align-items: center; gap: 6px; width: 120px; justify-content: flex-end; flex: none; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
+  .dot.live { animation: blink 2s ease-in-out infinite; }
+  @keyframes blink { 50% { opacity: .35; } }
+
+  /* ---------- cards ---------- */
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); }
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; flex: none; }
+  .kpi { padding: 12px 16px 13px; }
+  .kpi .label { font-size: 12px; color: var(--text-2); display: flex; align-items: center; gap: 7px; }
+  .kpi .value { font: 600 26px/1.15 "Segoe UI Variable Display", "Segoe UI", sans-serif; margin-top: 4px; letter-spacing: -.01em; }
+  .kpi .value small { font-size: 14px; font-weight: 600; color: var(--text-2); margin-left: 3px; }
+  .kpi .sub { font-size: 12px; color: var(--text-2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meter { height: 5px; border-radius: 99px; background: var(--grid); margin-top: 9px; overflow: hidden; }
+  .meter > div { height: 100%; border-radius: 99px; width: 0; transition: width .6s ease, background-color .3s; }
+  .key { width: 10px; height: 3px; border-radius: 2px; display: inline-block; flex: none; }
+
+  /* ---------- range filter ---------- */
+  .toolbar { display: flex; align-items: center; gap: 14px; flex: none; }
+  .seg { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--card); border: 1px solid var(--border); }
+  .seg button {
+    font: 600 12.5px "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    color: var(--text-2); background: none; border: 0; cursor: pointer;
+    height: 26px; padding: 0 13px; border-radius: 7px;
+  }
+  .seg button:hover { color: var(--text); background: var(--card-2); }
+  .seg button[aria-pressed="true"] { color: var(--text); background: var(--card-2); box-shadow: 0 0 0 1px var(--border) inset; }
+  .seg button:focus-visible { outline: 2px solid var(--series-power); outline-offset: 1px; }
+  .range-note { font-size: 12px; color: var(--text-3); }
+
+  /* ---------- main area: charts + sidebar ---------- */
+  .main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 312px; gap: 12px; }
+  .charts {
+    min-height: 0; display: grid; gap: 12px;
+    grid-template-columns: 1fr 1fr; grid-template-rows: 1.35fr 1fr;
+    transition: opacity .2s;
+  }
+  .charts.loading { opacity: .55; }
+  .chart-card { padding: 12px 14px 6px; display: flex; flex-direction: column; min-height: 0; }
+  .chart-card.wide { grid-column: 1 / -1; }
+  .chart-head { display: flex; align-items: baseline; gap: 9px; margin-bottom: 4px; flex: none; }
+  .chart-head .unit { font-size: 12px; color: var(--text-3); }
+  .chart-head .note { margin-left: auto; font-size: 12px; color: var(--text-3); white-space: nowrap; }
+  .plot { position: relative; flex: 1; min-height: 60px; }
+  .plot canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .tip {
+    position: absolute; pointer-events: none; z-index: 5;
+    background: var(--card-2); border: 1px solid var(--border); border-radius: 10px;
+    padding: 8px 11px; font-size: 12px; white-space: nowrap;
+    box-shadow: 0 8px 24px -10px rgba(0,0,0,.45);
+    opacity: 0; transition: opacity .12s;
+  }
+  .tip.show { opacity: 1; }
+  .tip .tv { font: 600 15px/1.25 "Segoe UI Variable Display", "Segoe UI", sans-serif; display: flex; align-items: center; gap: 7px; }
+  .tip .tr { color: var(--text-2); }
+  .tip .tt { color: var(--text-3); margin-top: 2px; }
+  .tip .badge-warn { display: flex; align-items: center; gap: 5px; margin-top: 3px; }
+
+  .side { min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+  .section { padding: 12px 15px; }
+  .section h2 { margin-bottom: 8px; display: flex; align-items: baseline; gap: 6px; }
+  .section h2 .faint { font-weight: 400; font-size: 12px; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; font-size: 12.5px; }
+  dt { color: var(--text-2); }
+  dd { text-align: right; font-variant-numeric: tabular-nums; }
+  .summary dd { font-weight: 600; }
+  .summary dd small { color: var(--text-2); font-weight: 600; margin-left: 2px; }
+  .outages { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .olist { flex: 1; min-height: 0; overflow-y: auto; margin-right: -8px; padding-right: 8px; }
+  .orow { padding: 7px 0; border-bottom: 1px solid var(--border); }
+  .orow:last-child { border-bottom: 0; }
+  .orow .top { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+  .orow .bot { font-size: 12px; color: var(--text-2); margin-top: 1px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+  .badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
+  .badge.good::before { background: var(--good); }
+  .badge.warning::before { background: var(--warning); }
+  .badge.critical::before { background: var(--critical); animation: blink 1.4s infinite; }
+  .empty { color: var(--text-3); padding: 10px 0 4px; font-size: 12.5px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2.5" y="7" width="16" height="10" rx="2.5"/><path d="M21.5 10.5v3"/><path d="M11 9l-2.5 3.2h3.5L9.5 15"/>
+    </svg>
+  </div>
+  <div class="title">
+    <h1>UPS Helper</h1>
+    <p id="device">Looking for your UPS…</p>
+  </div>
+  <div class="banner" id="banner">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+    <span id="bannerText"></span>
+  </div>
+  <div class="pill" id="status"></div>
+  <div class="updated"><span class="dot" id="liveDot"></span><span id="updated">–</span></div>
+</header>
+
+<section class="kpis">
+  <div class="card kpi">
+    <div class="label"><span class="key" style="background:var(--series-power)"></span>Power draw</div>
+    <div class="value num" id="kW">–</div>
+    <div class="sub num" id="kWSub">&nbsp;</div>
+    <div class="meter"><div id="kWMeter"></div></div>
+  </div>
+  <div class="card kpi">
+    <div class="label"><span class="key" style="background:var(--series-batt)"></span>Battery</div>
+    <div class="value num" id="kB">–</div>
+    <div class="sub num" id="kBSub">&nbsp;</div>
+    <div class="meter"><div id="kBMeter"></div></div>
+  </div>
+  <div class="card kpi">
+    <div class="label"><span class="key" style="background:var(--series-volt)"></span>Input</div>
+    <div class="value num" id="kI">–</div>
+    <div class="sub num" id="kISub">&nbsp;</div>
+  </div>
+  <div class="card kpi">
+    <div class="label">Output</div>
+    <div class="value num" id="kO">–</div>
+    <div class="sub num" id="kOSub">&nbsp;</div>
+  </div>
+</section>
+
+<div class="toolbar">
+  <div class="seg" role="group" aria-label="Time range" id="ranges">
+    <button data-r="live" aria-pressed="true">Live</button>
+    <button data-r="1h">1 h</button>
+    <button data-r="24h">24 h</button>
+    <button data-r="7d">7 d</button>
+    <button data-r="30d">30 d</button>
+    <button data-r="1y">1 y</button>
+  </div>
+  <span class="range-note" id="rangeNote"></span>
+</div>
+
+<div class="main">
+  <section class="charts" id="charts">
+    <div class="card chart-card wide">
+      <div class="chart-head"><h2>Power draw</h2><span class="unit">watts</span><span class="note" id="powerNote"></span></div>
+      <div class="plot" id="cPower"></div>
+    </div>
+    <div class="card chart-card">
+      <div class="chart-head"><h2>Input voltage</h2><span class="unit">volts</span><span class="note" id="voltNote"></span></div>
+      <div class="plot" id="cVolt"></div>
+    </div>
+    <div class="card chart-card">
+      <div class="chart-head"><h2>Battery charge</h2><span class="unit">percent</span></div>
+      <div class="plot" id="cBatt"></div>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div class="card section summary">
+      <h2>This period <span class="faint" id="periodName"></span></h2>
+      <dl>
+        <dt>Average draw</dt><dd class="num" id="sAvg">–</dd>
+        <dt>Peak draw</dt><dd class="num" id="sPeak">–</dd>
+        <dt>Energy used</dt><dd class="num" id="sKWh">–</dd>
+        <dt>Power outages</dt><dd class="num" id="sOut">–</dd>
+        <dt>Time on battery</dt><dd class="num" id="sOnB">–</dd>
+      </dl>
+    </div>
+    <div class="card section outages">
+      <h2>Outages <span class="faint" id="outRange"></span></h2>
+      <div class="empty" id="noOutages">No outages recorded in this period.</div>
+      <div class="olist" id="outages"></div>
+    </div>
+    <div class="card section">
+      <h2>Device</h2>
+      <dl id="deviceInfo"></dl>
+    </div>
+  </aside>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const known = v => v !== null && v !== undefined && v >= 0;
+const fmt = (v, d = 0) => known(v) ? Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }) : "–";
+const unitHTML = (v, u, d = 0) => known(v) ? `${fmt(v, d)}<small>${u}</small>` : "–";
+
+function dur(s, short) {
+  if (!known(s)) return "–";
+  s = Math.round(s);
+  if (s < 60) return s + " s";
+  const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
+  if (d) return `${d} d ${h} h`;
+  if (h) return m ? `${h} h ${m} min` : `${h} h`;
+  return short || s >= 600 ? `${m} min` : `${m} min ${s % 60} s`;
+}
+const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const timeSecFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric" });
+const dateFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const monthFmt = new Intl.DateTimeFormat(undefined, { month: "short" });
+const fullFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const fullDayFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+
+const ICONS = {
+  plug: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/></svg>',
+  batt: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="7" width="16" height="10" rx="2.5"/><path d="M21.5 10.5v3"/></svg>',
+  off: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+  warn: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 8v5M12 17h.01"/><circle cx="12" cy="12" r="10"/></svg>',
+};
+
+/* ======================================================================
+   Line chart: one series per chart, optional min/max band, outage bands,
+   reference lines, crosshair + tooltip. Canvas, DPR-aware.
+   ====================================================================== */
+class LineChart {
+  constructor(host, opts) {
+    this.host = host;
+    this.o = Object.assign({ decimals: 0, includeZero: false, fixed: null, refLines: [], area: true }, opts);
+    this.canvas = document.createElement("canvas");
+    this.tip = document.createElement("div");
+    this.tip.className = "tip";
+    host.append(this.canvas, this.tip);
+    this.ctx = this.canvas.getContext("2d");
+    this.data = { points: [], from: 0, to: 1, gapMs: 1, bands: [] };
+    this.hover = null;
+    new ResizeObserver(() => this.resize()).observe(host);
+    host.addEventListener("pointermove", e => this.onMove(e));
+    host.addEventListener("pointerleave", () => { this.hover = null; this.tip.classList.remove("show"); this.draw(); });
+  }
+  resize() {
+    const r = this.host.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+    this.w = r.width; this.h = r.height;
+    this.canvas.width = Math.round(r.width * dpr); this.canvas.height = Math.round(r.height * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.draw();
+  }
+  set(data) { this.data = data; this.draw(); if (this.hover) this.showTip(this.hover); }
+
+  domain() {
+    const { points } = this.data, o = this.o;
+    if (o.fixed) return o.fixed;
+    let lo = Infinity, hi = -Infinity;
+    for (const p of points) for (const v of [p.v, p.lo, p.hi]) if (v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    for (const r of o.refLines) if (r.always) { lo = Math.min(lo, r.v); hi = Math.max(hi, r.v); }
+    if (!isFinite(lo)) { lo = 0; hi = 1; }
+    if (o.includeZero) lo = Math.min(0, lo);
+    if (hi - lo < (o.minSpan || 1)) { const m = (hi + lo) / 2, s = (o.minSpan || 1) / 2; lo = o.includeZero ? 0 : m - s; hi = m + s; }
+    const pad = (hi - lo) * .12;
+    return [o.includeZero && lo === 0 ? 0 : lo - pad, hi + pad];
+  }
+  ticksY(lo, hi) {
+    const raw = (hi - lo) / 4, mag = 10 ** Math.floor(Math.log10(raw)), n = raw / mag;
+    const step = (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * mag;
+    const out = [];
+    for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(6));
+    return out;
+  }
+  ticksX(from, to) {
+    const span = to - from, M = 60e3, H = 60 * M, D = 24 * H;
+    const steps = [M, 2*M, 5*M, 10*M, 15*M, 30*M, H, 2*H, 3*H, 6*H, 12*H, D, 2*D, 7*D, 14*D, 30*D, 61*D];
+    const step = steps.find(s => span / s <= 7) || 91 * D;
+    const out = [];
+    const tzOff = new Date(from).getTimezoneOffset() * M;
+    if (step >= 30 * D) {
+      const d = new Date(from); d.setDate(1); d.setHours(0, 0, 0, 0);
+      const months = Math.round(step / (30 * D));
+      while (d.getTime() <= to) { if (d.getTime() >= from) out.push(d.getTime()); d.setMonth(d.getMonth() + months); }
+    } else {
+      for (let t = Math.ceil((from - tzOff) / step) * step + tzOff; t <= to; t += step) out.push(t);
+    }
+    const label = t => step >= 30 * D ? monthFmt.format(t) : step >= D ? (span > 10 * D ? dateFmt.format(t) : dayFmt.format(t)) : timeFmt.format(t);
+    return out.map(t => [t, label(t)]);
+  }
+
+  geom() {
+    const pad = { l: 46, r: 10, t: 10, b: 24 };
+    const [lo, hi] = this.domain();
+    const { from, to } = this.data;
+    const W = this.w - pad.l - pad.r, Hh = this.h - pad.t - pad.b;
+    return {
+      pad, lo, hi, W, H: Hh,
+      x: t => pad.l + (t - from) / (to - from || 1) * W,
+      y: v => pad.t + (1 - (v - lo) / (hi - lo || 1)) * Hh,
+    };
+  }
+
+  draw() {
+    if (!this.w) return;
+    const c = this.ctx, g = this.geom(), o = this.o, { points, bands, gapMs } = this.data;
+    const color = css(o.color), grid = css("--grid"), text3 = css("--text-3"), text2 = css("--text-2"), surface = css("--card");
+    c.clearRect(0, 0, this.w, this.h);
+    c.font = '11.5px "Segoe UI Variable Text", "Segoe UI", sans-serif';
+
+    // outage bands (status: warning tint + label)
+    for (const b of bands) {
+      const x0 = Math.max(g.pad.l, g.x(b.from)), x1 = Math.min(g.pad.l + g.W, g.x(b.to));
+      if (x1 <= x0) continue;
+      c.fillStyle = css("--warning") + "24";
+      c.fillRect(x0, g.pad.t, Math.max(2, x1 - x0), g.H);
+      if (x1 - x0 > 64) { c.fillStyle = text2; c.textAlign = "left"; c.fillText("On battery", x0 + 6, g.pad.t + 14); }
+    }
+
+    // grid + y labels
+    c.lineWidth = 1; c.textAlign = "right"; c.textBaseline = "middle";
+    for (const v of this.ticksY(g.lo, g.hi)) {
+      const y = Math.round(g.y(v)) + .5;
+      c.strokeStyle = grid; c.beginPath(); c.moveTo(g.pad.l, y); c.lineTo(g.pad.l + g.W, y); c.stroke();
+      c.fillStyle = text3; c.fillText(fmt(v, o.tickDecimals || 0), g.pad.l - 8, y);
+    }
+    // x labels
+    c.textAlign = "center"; c.textBaseline = "top";
+    for (const [t, l] of this.ticksX(this.data.from, this.data.to)) {
+      const x = g.x(t);
+      if (x < g.pad.l + 14 || x > g.pad.l + g.W - 14) continue;
+      c.fillStyle = text3; c.fillText(l, x, g.pad.t + g.H + 7);
+    }
+    // reference lines
+    for (const r of o.refLines) {
+      if (r.v < g.lo || r.v > g.hi) continue;
+      const y = Math.round(g.y(r.v)) + .5;
+      c.setLineDash([4, 4]); c.strokeStyle = text3; c.beginPath(); c.moveTo(g.pad.l, y); c.lineTo(g.pad.l + g.W, y); c.stroke(); c.setLineDash([]);
+      c.textAlign = "right"; c.textBaseline = "bottom"; c.fillStyle = text2; c.fillText(r.label, g.pad.l + g.W - 4, y - 3);
+    }
+
+    if (!points.length) {
+      c.fillStyle = text3; c.textAlign = "center"; c.textBaseline = "middle";
+      c.fillText(this.data.empty || "No data for this period yet", g.pad.l + g.W / 2, g.pad.t + g.H / 2);
+      return;
+    }
+
+    // split into runs at gaps
+    const runs = []; let run = [];
+    for (const p of points) {
+      if (p.v == null) { if (run.length) runs.push(run); run = []; continue; }
+      if (run.length && p.t - run[run.length - 1].t > gapMs) { runs.push(run); run = []; }
+      run.push(p);
+    }
+    if (run.length) runs.push(run);
+
+    c.save();
+    c.beginPath(); c.rect(g.pad.l, g.pad.t - 4, g.W, g.H + 8); c.clip();
+    for (const r of runs) {
+      // min/max band
+      if (r.some(p => p.lo != null && p.hi != null && p.hi > p.lo)) {
+        c.beginPath();
+        r.forEach((p, i) => c[i ? "lineTo" : "moveTo"](g.x(p.t), g.y(p.hi ?? p.v)));
+        for (let i = r.length - 1; i >= 0; i--) c.lineTo(g.x(r[i].t), g.y(r[i].lo ?? r[i].v));
+        c.closePath(); c.fillStyle = color + "26"; c.fill();
+      } else if (o.area) {
+        const grad = c.createLinearGradient(0, g.pad.t, 0, g.pad.t + g.H);
+        grad.addColorStop(0, color + "38"); grad.addColorStop(1, color + "00");
+        c.beginPath();
+        r.forEach((p, i) => c[i ? "lineTo" : "moveTo"](g.x(p.t), g.y(p.v)));
+        c.lineTo(g.x(r[r.length - 1].t), g.pad.t + g.H); c.lineTo(g.x(r[0].t), g.pad.t + g.H); c.closePath();
+        c.fillStyle = grad; c.fill();
+      }
+      // line
+      c.beginPath();
+      r.forEach((p, i) => c[i ? "lineTo" : "moveTo"](g.x(p.t), g.y(p.v)));
+      if (r.length === 1) { c.arc(g.x(r[0].t), g.y(r[0].v), 2, 0, 7); }
+      c.strokeStyle = color; c.lineWidth = 2; c.lineJoin = "round"; c.lineCap = "round"; c.stroke();
+    }
+    c.restore();
+
+    // latest-value marker for live data
+    const last = points[points.length - 1];
+    if (this.o.markLast && last.v != null) this.dot(g.x(last.t), g.y(last.v), color, surface);
+
+    // crosshair
+    if (this.hover) {
+      const p = this.hover, x = Math.round(g.x(p.t)) + .5;
+      c.strokeStyle = text3; c.lineWidth = 1; c.beginPath(); c.moveTo(x, g.pad.t); c.lineTo(x, g.pad.t + g.H); c.stroke();
+      if (p.v != null) this.dot(g.x(p.t), g.y(p.v), color, surface);
+    }
+  }
+  dot(x, y, color, ring) {
+    const c = this.ctx;
+    c.beginPath(); c.arc(x, y, 6, 0, 7); c.fillStyle = ring; c.fill();
+    c.beginPath(); c.arc(x, y, 4, 0, 7); c.fillStyle = color; c.fill();
+  }
+
+  onMove(e) {
+    const pts = this.data.points;
+    if (!pts.length) return;
+    const r = this.host.getBoundingClientRect(), g = this.geom();
+    const t = this.data.from + (e.clientX - r.left - g.pad.l) / g.W * (this.data.to - this.data.from);
+    let lo = 0, hi = pts.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (pts[m].t < t) lo = m; else hi = m; }
+    const p = Math.abs(pts[lo].t - t) < Math.abs(pts[hi].t - t) ? pts[lo] : pts[hi];
+    if (this.hover !== p) { this.hover = p; this.draw(); }
+    this.showTip(p);
+  }
+  showTip(p) {
+    const o = this.o, g = this.geom(), tip = this.tip;
+    tip.textContent = "";
+    const v = document.createElement("div"); v.className = "tv";
+    const key = document.createElement("span"); key.className = "key"; key.style.background = `var(${o.color})`;
+    v.append(key, document.createTextNode(p.v == null ? "No data" : `${fmt(p.v, o.decimals)} ${o.unit}`));
+    tip.append(v);
+    if (p.lo != null && p.hi != null && p.hi > p.lo) {
+      const rr = document.createElement("div"); rr.className = "tr";
+      rr.textContent = `min ${fmt(p.lo, o.decimals)} · max ${fmt(p.hi, o.decimals)} ${o.unit}`;
+      tip.append(rr);
+    }
+    if (p.onBatt) {
+      const b = document.createElement("div"); b.className = "badge-warn";
+      b.innerHTML = ICONS.warn; b.style.color = css("--warning");
+      const s = document.createElement("span"); s.style.color = css("--text"); s.textContent = p.onBattLabel || "On battery";
+      b.append(s); tip.append(b);
+    }
+    const tt = document.createElement("div"); tt.className = "tt";
+    tt.textContent = this.data.timeLabel(p.t);
+    tip.append(tt);
+    tip.classList.add("show");
+    const x = g.x(p.t), tw = tip.offsetWidth;
+    tip.style.left = Math.min(Math.max(x + 12, 0), this.w - tw - 4) + "px";
+    if (x + 12 + tw > this.w) tip.style.left = Math.max(0, x - tw - 12) + "px";
+    tip.style.top = "6px";
+  }
+}
+
+/* ====================================================================== */
+
+const charts = {
+  power: new LineChart($("cPower"), { color: "--series-power", unit: "W", includeZero: true, markLast: true }),
+  volt: new LineChart($("cVolt"), { color: "--series-volt", unit: "V", decimals: 1, area: false, minSpan: 6, markLast: true }),
+  batt: new LineChart($("cBatt"), { color: "--series-batt", unit: "%", fixed: [0, 105], markLast: true }),
+};
+
+let range = "live", latest = null, live = [], hist = null, histAt = 0, deviceShown = "";
+
+$("ranges").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  range = b.dataset.r;
+  for (const x of $("ranges").children) x.setAttribute("aria-pressed", x === b);
+  if (range === "live") render(); else loadHistory();
+});
+
+async function loadHistory() {
+  const want = range;
+  $("charts").classList.add("loading");
+  try {
+    const h = await window.getHistory(want);
+    if (range !== want) return;
+    hist = h; histAt = Date.now();
+    render();
+  } finally { $("charts").classList.remove("loading"); }
+}
+
+function bandsFromLive(pts) {
+  const out = []; let cur = null;
+  for (const p of pts) {
+    if (p[4]) { if (!cur) cur = { from: p[0], to: p[0] }; cur.to = p[0]; }
+    else if (cur) { cur.to = p[0]; out.push(cur); cur = null; }
+  }
+  if (cur) { cur.to = Date.now(); out.push(cur); }
+  return out;
+}
+
+function render() {
+  const now = Date.now();
+  let data, summary, outages, from, to, gapMs, timeLabel, bands;
+  if (range === "live") {
+    from = now - 10 * 60e3; to = now; gapMs = 8000;
+    const pts = live.filter(p => p[0] >= from);
+    bands = bandsFromLive(pts);
+    timeLabel = t => timeSecFmt.format(t);
+    const mk = i => pts.map(p => ({ t: p[0], v: known(p[i]) ? p[i] : null, onBatt: !!p[4] }));
+    data = { power: mk(1), volt: mk(2), batt: mk(3) };
+    // summary over the live window
+    let sum = 0, n = 0, peak = -1, wh = 0, onb = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const w = pts[i][1], dt = i ? Math.min((pts[i][0] - pts[i - 1][0]) / 1000, 10) : 2;
+      if (known(w)) { sum += w; n++; peak = Math.max(peak, w); wh += w * dt / 3600; }
+      if (pts[i][4]) onb += dt;
+    }
+    summary = { avgW: n ? sum / n : -1, peakW: peak, kWh: wh / 1000, outages: bands.length, onBattS: onb };
+    outages = null;
+    $("rangeNote").textContent = "Last 10 minutes · every 2 seconds";
+  } else {
+    if (!hist) return;
+    from = hist.from; to = hist.to; gapMs = hist.bucketMs * 2.5;
+    bands = (hist.outages || []).map(o => ({ from: o.start, to: o.end || now }));
+    const inBand = t => bands.some(b => t + hist.bucketMs > b.from && t <= b.to);
+    const big = hist.bucketMs >= 86400e3;
+    timeLabel = t => big ? fullDayFmt.format(t) : fullFmt.format(t) + (hist.bucketMs > 60e3 ? ` – ${timeFmt.format(t + hist.bucketMs)}` : "");
+    const P = hist.points || [];
+    data = {
+      power: P.map(p => ({ t: p[0], v: p[1], lo: p[2], hi: p[3], onBatt: inBand(p[0]) })),
+      volt: P.map(p => ({ t: p[0], v: p[4], lo: p[5], hi: p[6], onBatt: inBand(p[0]) })),
+      batt: P.map(p => ({ t: p[0], v: p[7], onBatt: inBand(p[0]) })),
+    };
+    summary = hist.summary; outages = hist.outages || [];
+    const bucket = dur(hist.bucketMs / 1000, true).replace(" 0 min", "");
+    $("rangeNote").textContent = `${bucket} averages · shaded band shows min–max` + (summary.coverageS ? "" : " · no data recorded yet");
+  }
+  const empty = range === "live" ? "Waiting for readings…" : "No history for this period yet. It's recorded every minute while the app runs.";
+  for (const k of ["power", "volt", "batt"]) charts[k].set({ points: data[k], from, to, gapMs, bands, timeLabel, empty });
+
+  $("sAvg").innerHTML = unitHTML(summary.avgW, " W");
+  $("sPeak").innerHTML = unitHTML(summary.peakW, " W");
+  $("sKWh").innerHTML = known(summary.kWh) ? `${fmt(summary.kWh, summary.kWh < 10 ? 2 : 1)}<small> kWh</small>` : "–";
+  $("sOut").textContent = fmt(summary.outages);
+  $("sOnB").textContent = summary.onBattS ? dur(summary.onBattS) : "None";
+
+  renderOutages(outages);
+}
+
+function renderOutages(list) {
+  const body = $("outages");
+  body.textContent = "";
+  const rangeName = $("ranges").querySelector('[aria-pressed="true"]').textContent;
+  $("periodName").textContent = range === "live" ? "· last 10 min" : "· last " + rangeName;
+  $("outRange").textContent = range === "live" ? "" : "· last " + rangeName;
+  if (!list) { $("noOutages").style.display = "block"; $("noOutages").textContent = "Pick 1 h or longer to see outage history."; return; }
+  $("noOutages").textContent = "No outages recorded in this period.";
+  $("noOutages").style.display = list.length ? "none" : "block";
+  const labels = { restored: ["Restored", "good"], shutdown: ["PC shut down", "warning"], ongoing: ["Ongoing", "critical"], unknown: ["PC went off", ""] };
+  for (const o of list) {
+    const row = document.createElement("div"); row.className = "orow";
+    const top = document.createElement("div"); top.className = "top";
+    const when = document.createElement("span"); when.textContent = fullFmt.format(o.start);
+    const [label, cls] = labels[o.outcome] || labels.unknown;
+    const b = document.createElement("span"); b.className = "badge " + cls; b.textContent = label;
+    top.append(when, b);
+    const bot = document.createElement("div"); bot.className = "bot num";
+    bot.textContent = [dur(((o.end || Date.now()) - o.start) / 1000),
+      known(o.minBatt) ? `lowest ${fmt(o.minBatt)}%` : null,
+      known(o.maxW) ? `peak ${fmt(o.maxW)} W` : null].filter(Boolean).join(" · ");
+    row.append(top, bot);
+    body.append(row);
+  }
+}
+
+function renderLatest(r) {
+  // header
+  const name = [r.vendor, r.model].filter(Boolean).join(" ");
+  $("device").textContent = name || (r.connected ? "Battery reported by Windows" : "No UPS detected");
+  const st = $("status");
+  if (!r.connected) { st.className = "pill critical"; st.innerHTML = ICONS.off + "<span>Not connected</span>"; }
+  else if (r.onBattery) { st.className = "pill warning"; st.innerHTML = ICONS.batt + "<span>On battery</span>"; }
+  else { st.className = "pill good"; st.innerHTML = ICONS.plug + "<span>On mains power</span>"; }
+
+  const banner = $("banner");
+  banner.classList.toggle("show", !!r.onBattery);
+  if (r.onBattery) $("bannerText").textContent =
+    `Running on battery. About ${dur(r.runtimeSec, true)} left at the current load of ${fmt(r.loadW)} W. Save your work.`;
+
+  // KPIs
+  $("kW").innerHTML = unitHTML(r.loadW, " W");
+  $("kWSub").textContent = known(r.loadPct) ? `${fmt(r.loadPct)}% of ${fmt(r.ratedW)} W capacity` : "Not reported by this UPS";
+  const lm = $("kWMeter"); lm.style.width = (known(r.loadPct) ? r.loadPct : 0) + "%";
+  lm.style.backgroundColor = r.loadPct >= 80 ? css("--warning") : css("--series-power");
+
+  $("kB").innerHTML = unitHTML(r.batteryPct, "%");
+  $("kBSub").textContent = [known(r.runtimeSec) ? `≈ ${dur(r.runtimeSec, true)} runtime` : null, known(r.batteryV) ? `${fmt(r.batteryV, 1)} V` : null].filter(Boolean).join(" · ") || " ";
+  const bm = $("kBMeter"); bm.style.width = (known(r.batteryPct) ? r.batteryPct : 0) + "%";
+  bm.style.backgroundColor = r.batteryPct <= 25 ? css("--critical") : r.batteryPct <= 50 ? css("--warning") : css("--series-batt");
+
+  $("kI").innerHTML = unitHTML(r.inputV, " V", 1);
+  $("kISub").textContent = [known(r.inputHz) ? `${fmt(r.inputHz, 1)} Hz` : null, known(r.nominalInputV) ? `nominal ${fmt(r.nominalInputV)} V` : null].filter(Boolean).join(" · ") || " ";
+  $("kO").innerHTML = unitHTML(r.outputV, " V", 1);
+  $("kOSub").textContent = known(r.outputHz) ? `${fmt(r.outputHz, 1)} Hz` : " ";
+
+  // voltage reference lines = the UPS transfer points
+  const refs = [];
+  if (known(r.transferLowV)) refs.push({ v: r.transferLowV, label: `Switches to battery below ${fmt(r.transferLowV)} V` });
+  if (known(r.transferHighV)) refs.push({ v: r.transferHighV, label: `above ${fmt(r.transferHighV)} V` });
+  charts.volt.o.refLines = refs;
+  $("voltNote").textContent = known(r.transferLowV) ? `Safe range ${fmt(r.transferLowV)}–${fmt(r.transferHighV)} V` : "";
+  $("powerNote").textContent = known(r.ratedW) ? `UPS capacity ${fmt(r.ratedW)} W` : "";
+
+  // device panel (only rebuild when something changes)
+  const rows = [
+    ["Serial number", r.serial || "–"],
+    ["Rated power", known(r.ratedW) ? fmt(r.ratedW) + " W" : "–"],
+    ["Nominal input", known(r.nominalInputV) ? fmt(r.nominalInputV) + " V" : "–"],
+    ["Switches to battery", known(r.transferLowV) ? `< ${fmt(r.transferLowV)} V or > ${fmt(r.transferHighV)} V` : "–"],
+    ["Battery bank", known(r.nominalBatteryV) ? fmt(r.nominalBatteryV) + " V nominal" : "–"],
+    ["Last self-test", r.selfTest || "–"],
+    ["Audible alarm", r.alarm || "–"],
+    ["Connection", r.source === "usb-hid" ? "USB (HID)" : r.connected ? "Windows battery API" : "–"],
+  ];
+  const key = JSON.stringify(rows);
+  if (key !== deviceShown) {
+    deviceShown = key;
+    const dl = $("deviceInfo"); dl.textContent = "";
+    for (const [k, v] of rows) { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; dl.append(dt, dd); }
+  }
+}
+
+function tickUpdated() {
+  if (!latest) return;
+  const s = Math.max(0, Math.round((Date.now() - latest.t) / 1000));
+  $("updated").textContent = s < 5 ? "Live" : `Updated ${dur(s)} ago`;
+  $("liveDot").classList.toggle("live", s < 5);
+  $("liveDot").style.background = s < 10 ? css("--good") : css("--text-3");
+}
+
+async function poll() {
+  try {
+    const snap = await window.getSnapshot();
+    latest = snap.reading; live = snap.live || [];
+    renderLatest(latest);
+    if (range === "live") render();
+    else if (Date.now() - histAt > 60e3) loadHistory();
+  } catch (e) { console.error(e); }
+  tickUpdated();
+}
+
+setInterval(poll, 2000);
+setInterval(tickUpdated, 1000);
+poll().then(() => window.appReady());
+</script>
+</body>
+</html>
