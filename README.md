@@ -86,3 +86,7 @@ Everything is stored in `%LOCALAPPDATA%\ups-helper\`:
   so it only protects the PC while you're logged in.
 - Power draw moves in steps of about 1% of rated power, because that's the precision
   the UPS reports load in.
+
+## License
+
+[MIT](LICENSE)
